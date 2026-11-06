@@ -4188,58 +4188,102 @@ function toast(msg, ms) {
   clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms || 2200);
 }
 
-/* ---------- XML 保存/読込 ---------- */
+/* ---------- XML 保存/読込 (作った順番の履歴も保存する) ---------- */
 const r6 = v => +(+v).toFixed(6);
-function toXML(snap, name) {
+const xmlGeoCache = new WeakMap();                         // 同じ形状は1回だけ文字にする(自動保存を速くするため)
+function encodeGeo(g) {
+  let c = xmlGeoCache.get(g); if (c) return c;
+  const map = new Map(), verts = [], idx = [];
+  for (let i = 0; i < g.length; i += 3) {
+    const k = g[i].toFixed(5) + ' ' + g[i + 1].toFixed(5) + ' ' + g[i + 2].toFixed(5);
+    let n = map.get(k); if (n === undefined) { n = map.size; map.set(k, n); verts.push(k); }
+    idx.push(n);
+  }
+  c = { verts: verts.join(';'), idx: idx.join(' '), vc: verts.length, tc: idx.length / 3 };
+  xmlGeoCache.set(g, c); return c;
+}
+function objXML(o, ind, geomId) {
+  const D = THREE.MathUtils.radToDeg, L = [];
+  L.push(ind + '<Object id="' + o.id + '" kind="' + o.kind + '" name="' + esc(o.name) + '" color="' + o.color + '"' + (geomId ? ' geom="' + geomId + '"' : '') + '>');
+  L.push(ind + '  <Position x="' + r6(o.p[0]) + '" y="' + r6(o.p[1]) + '" z="' + r6(o.p[2]) + '"/>');
+  L.push(ind + '  <Rotation x="' + r6(D(o.r[0])) + '" y="' + r6(D(o.r[1])) + '" z="' + r6(D(o.r[2])) + '"/>');
+  L.push(ind + '  <Scale x="' + r6(o.s[0]) + '" y="' + r6(o.s[1]) + '" z="' + r6(o.s[2]) + '"/>');
+  if (o.g && !geomId) {
+    const c = encodeGeo(o.g);
+    L.push(ind + '  <Mesh vertexCount="' + c.vc + '" triangleCount="' + c.tc + '">');
+    L.push(ind + '    <Vertices>' + c.verts + '</Vertices>');
+    L.push(ind + '    <Indices>' + c.idx + '</Indices>');
+    L.push(ind + '  </Mesh>');
+  }
+  L.push(ind + '</Object>');
+  return L;
+}
+function toXML(snap, name, withHistory) {
   const L = ['<?xml version="1.0" encoding="UTF-8"?>',
-    '<Mono3DModel version="1.0" unit="mm" up="Z" rotationUnit="deg" rotationOrder="XYZ">',
+    '<Mono3DModel version="2.0" unit="mm" up="Z" rotationUnit="deg" rotationOrder="XYZ">',
     '  <Meta name="' + esc(name) + '" created="' + new Date().toISOString() + '" app="ものづくり3D"/>',
     '  <Objects count="' + snap.objs.length + '">'];
-  snap.objs.forEach(o => {
-    const D = THREE.MathUtils.radToDeg;
-    L.push('    <Object id="' + o.id + '" kind="' + o.kind + '" name="' + esc(o.name) + '" color="' + o.color + '">');
-    L.push('      <Position x="' + r6(o.p[0]) + '" y="' + r6(o.p[1]) + '" z="' + r6(o.p[2]) + '"/>');
-    L.push('      <Rotation x="' + r6(D(o.r[0])) + '" y="' + r6(D(o.r[1])) + '" z="' + r6(D(o.r[2])) + '"/>');
-    L.push('      <Scale x="' + r6(o.s[0]) + '" y="' + r6(o.s[1]) + '" z="' + r6(o.s[2]) + '"/>');
-    if (o.g) {
-      const map = new Map(), verts = [], idx = [];
-      for (let i = 0; i < o.g.length; i += 3) {
-        const k = o.g[i].toFixed(5) + ' ' + o.g[i + 1].toFixed(5) + ' ' + o.g[i + 2].toFixed(5);
-        let n = map.get(k); if (n === undefined) { n = map.size; map.set(k, n); verts.push(k); }
-        idx.push(n);
-      }
-      L.push('      <Mesh vertexCount="' + verts.length + '" triangleCount="' + idx.length / 3 + '">');
-      L.push('        <Vertices>' + verts.join(';') + '</Vertices>');
-      L.push('        <Indices>' + idx.join(' ') + '</Indices>');
-      L.push('      </Mesh>');
-    }
-    L.push('    </Object>');
-  });
-  L.push('  </Objects>', '</Mono3DModel>');
+  snap.objs.forEach(o => objXML(o, '    ').forEach(l => L.push(l)));
+  L.push('  </Objects>');
+  if (withHistory !== false && hist.length) {
+    const gids = new Map(), glist = [];
+    const gid = g => { let id = gids.get(g); if (!id) { id = 'g' + (glist.length + 1); gids.set(g, id); glist.push([id, g]); } return id; };
+    const steps = [];
+    hist.forEach(h => {
+      steps.push('    <Step label="' + esc(h.label || '') + '" sel="' + (h.sel == null ? '' : h.sel) + '">');
+      if (h.sketch) steps.push('      <Sketch>' + esc(JSON.stringify(h.sketch)) + '</Sketch>');
+      h.objs.forEach(o => objXML(o, '      ', o.g ? gid(o.g) : null).forEach(l => steps.push(l)));
+      steps.push('    </Step>');
+    });
+    L.push('  <Geometries count="' + glist.length + '">');
+    glist.forEach(([id, g]) => { const c = encodeGeo(g); L.push('    <Geometry id="' + id + '" vertexCount="' + c.vc + '" triangleCount="' + c.tc + '"><Vertices>' + c.verts + '</Vertices><Indices>' + c.idx + '</Indices></Geometry>'); });
+    L.push('  </Geometries>');
+    L.push('  <History current="' + hi + '" count="' + hist.length + '">');
+    steps.forEach(l => L.push(l));
+    L.push('  </History>');
+  }
+  L.push('</Mono3DModel>');
   return L.join('\n');
 }
 function fromXML(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length || !['Mono3DModel', 'MonoCadModel', 'KidsCadModel'].includes(doc.documentElement.tagName)) throw new Error('形式が違います');
-  const T = THREE.MathUtils.degToRad, objs = [];
+  const T = THREE.MathUtils.degToRad;
   const vec = (el, tag) => { const e = el.getElementsByTagName(tag)[0]; if (!e) return [0, 0, 0]; return ['x', 'y', 'z'].map(a => parseFloat(e.getAttribute(a)) || 0); };
-  Array.from(doc.getElementsByTagName('Object')).forEach(el => {
+  const readMesh = el => {
+    const vs = el.getElementsByTagName('Vertices')[0].textContent.trim().split(';').map(s => s.trim().split(/\s+/).map(Number));
+    const ix = el.getElementsByTagName('Indices')[0].textContent.trim().split(/\s+/).map(Number);
+    const g = new Float32Array(ix.length * 3);
+    ix.forEach((n, i) => { const v = vs[n]; if (!v) throw new Error('メッシュが壊れています'); g[i * 3] = v[0]; g[i * 3 + 1] = v[1]; g[i * 3 + 2] = v[2]; });
+    return g;
+  };
+  const geo = {};                                          // 履歴で共有している形状
+  Array.from(doc.getElementsByTagName('Geometry')).forEach(e => { geo[e.getAttribute('id')] = readMesh(e); });
+  const readObj = el => {
     const kind = el.getAttribute('kind');
-    if (kind !== 'mesh' && !KINDS[kind]) return;
+    if (kind !== 'mesh' && !KINDS[kind]) return null;
     let g = null;
-    if (kind === 'mesh') {
-      const vs = el.getElementsByTagName('Vertices')[0].textContent.trim().split(';').map(s => s.trim().split(/\s+/).map(Number));
-      const ix = el.getElementsByTagName('Indices')[0].textContent.trim().split(/\s+/).map(Number);
-      g = new Float32Array(ix.length * 3);
-      ix.forEach((n, i) => { const v = vs[n]; if (!v) throw new Error('メッシュが壊れています'); g[i * 3] = v[0]; g[i * 3 + 1] = v[1]; g[i * 3 + 2] = v[2]; });
-    }
+    if (kind === 'mesh') { const gi = el.getAttribute('geom'); g = gi ? geo[gi] : readMesh(el); if (!g) throw new Error('メッシュが見つかりません'); }
     const r = vec(el, 'Rotation'), s = vec(el, 'Scale');
-    objs.push({ id: parseInt(el.getAttribute('id')) || 0, kind, name: el.getAttribute('name') || kind,
-      color: el.getAttribute('color') || '#4da3ff', p: vec(el, 'Position'), r: r.map(T), s: s.map(v => v || 1), g });
-  });
+    return { id: parseInt(el.getAttribute('id')) || 0, kind, name: el.getAttribute('name') || kind,
+      color: el.getAttribute('color') || '#4da3ff', p: vec(el, 'Position'), r: r.map(T), s: s.map(v => v || 1), g };
+  };
+  const childObjs = parent => Array.from(parent.children).filter(e => e.tagName === 'Object').map(readObj).filter(Boolean);
+  const objs = childObjs(doc.getElementsByTagName('Objects')[0]);
   const seen = new Set(); objs.forEach(o => { if (!o.id || seen.has(o.id)) o.id = Math.max(0, ...objs.map(q => q.id)) + 1 + seen.size; seen.add(o.id); });
   const meta = doc.getElementsByTagName('Meta')[0];
-  return { snap: { sel: null, objs }, name: meta ? meta.getAttribute('name') : '' };
+  let history = null;
+  const hel = doc.getElementsByTagName('History')[0];
+  if (hel) {
+    const steps = Array.from(hel.children).filter(e => e.tagName === 'Step').map(st => {
+      const sk = st.getElementsByTagName('Sketch')[0], selA = st.getAttribute('sel');
+      const step = { label: st.getAttribute('label') || '編集', sel: selA === '' || selA === null ? null : parseInt(selA), objs: childObjs(st) };
+      if (sk) { try { step.sketch = JSON.parse(sk.textContent); } catch (e) {} }
+      return step;
+    });
+    if (steps.length) history = { steps, cur: parseInt(hel.getAttribute('current')) || 0 };
+  }
+  return { snap: { sel: null, objs }, name: meta ? meta.getAttribute('name') : '', history };
 }
 
 /* ---------- STL ---------- */
@@ -4429,23 +4473,32 @@ $('#btnNew').onclick = () => {
   if (objects.length && !confirm('今の作品は消えます。新しく作りますか？(先に保存してね)')) return;
   restore({ sel: null, objs: [] }); commit('新しく作る'); closeModal();
 };
+// 読み込んだ内容を画面に反映する。作った順番(履歴)が入っていれば、そのまま再現する
+function applyLoaded(r, srcName) {
+  const withHist = !!(r.history && r.history.steps.length);
+  if (withHist) { hist = r.history.steps; hi = Math.min(hist.length - 1, Math.max(0, r.history.cur)); restore(hist[hi]); }
+  else restore(r.snap);
+  Object.keys(nameCount).forEach(k => delete nameCount[k]);
+  objects.forEach(o => { nameCount[o.userData.kind] = (nameCount[o.userData.kind] || 0) + 1; });
+  if (r.name) $('#fname').value = r.name;
+  const far = objects.filter(o => o.position.length() > 2000);              // 原点から2m以上離れた図形
+  let moved = false;
+  if (far.length && confirm('原点から2m以上も離れた立体があります: ' + far.map(o => o.userData.name).join('、') + ' 画面に映らなくなるので、原点の近くに移しますか？(「キャンセル」なら、そのままにします)')) {
+    far.forEach(o => { const sz = baseSize(o).multiply(o.scale); o.position.set(0, 0, sz.z / 2); });
+    moved = true; toast('離れていた立体を、原点の近くに移したよ', 4500);
+  }
+  if (!withHist) commit('ファイルを開く: ' + srcName);
+  else if (moved) commit('離れていた立体を原点の近くへ移動');
+  else { updateUndo(); autosave(); }
+  setView('fit'); closeModal();
+  if (!moved) toast(withHist ? '開いたよ(作った順番も再現したよ)' : '開いたよ');
+}
 $('#fileIn').addEventListener('change', e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
   const rd = new FileReader();
   rd.onload = () => {
-    try {
-      const r = fromXML(rd.result);
-      restore(r.snap);
-      Object.keys(nameCount).forEach(k => delete nameCount[k]);
-      objects.forEach(o => { nameCount[o.userData.kind] = (nameCount[o.userData.kind] || 0) + 1; });
-      if (r.name) $('#fname').value = r.name;
-      const far = objects.filter(o => o.position.length() > 2000);              // 原点から2m以上離れた図形
-      if (far.length && confirm('原点から2m以上も離れた立体があります: ' + far.map(o => o.userData.name).join('、') + '\n画面に映らなくなるので、原点の近くに移しますか？\n(「キャンセル」なら、そのままにします)')) {
-        far.forEach(o => { const sz = baseSize(o).multiply(o.scale); o.position.set(0, 0, sz.z / 2); });
-        toast('離れていた立体を、原点の近くに移したよ', 4500);
-      }
-      commit('ファイルを開く: ' + file.name); setView('fit'); closeModal(); toast('開いたよ');
-    } catch (err) { console.error(err); toast('このファイルは開けないよ'); }
+    try { applyLoaded(fromXML(rd.result), file.name); }
+    catch (err) { console.error(err); toast('このファイルは開けないよ'); }
   };
   rd.readAsText(file);
 });
@@ -4454,7 +4507,12 @@ $('#fileIn').addEventListener('change', e => {
 let autoT;
 function autosave() {
   clearTimeout(autoT);
-  autoT = setTimeout(() => { if (!objects.length) return; try { localStorage.setItem('m3d_auto', toXML(snapshot(), $('#fname').value || '作品')); } catch (e) {} }, 400);
+  autoT = setTimeout(() => {
+    if (!objects.length) return;
+    const nm = $('#fname').value || '作品';
+    try { localStorage.setItem('m3d_auto', toXML(snapshot(), nm)); }
+    catch (e) { try { localStorage.setItem('m3d_auto', toXML(snapshot(), nm, false)); } catch (e2) {} }      // 容量が足りないときは、履歴なしで保存
+  }, 400);
 }
 
 
@@ -5480,12 +5538,8 @@ let prevAuto = null;
 try { const a = localStorage.getItem('m3d_auto'); if (a && fromXML(a).snap.objs.length) prevAuto = a; } catch (e) {}
 $('#btnPrev').hidden = !prevAuto;
 $('#btnPrev').onclick = () => {
-  try {
-    const r = fromXML(prevAuto); restore(r.snap);
-    Object.keys(nameCount).forEach(k => delete nameCount[k]);
-    objects.forEach(o => { nameCount[o.userData.kind] = (nameCount[o.userData.kind] || 0) + 1; });
-    commit('前回の作品を開く'); setView('fit'); closeModal();
-  } catch (e) { toast('開けなかったよ'); }
+  try { applyLoaded(fromXML(prevAuto), '前回の作品'); }
+  catch (e) { console.error(e); toast('開けなかったよ'); }
 };
 applyPlaneVis(); commit('はじめ'); refreshPanel(); resize();
 { let seen = false; try { seen = localStorage.getItem('m3d_help'); localStorage.setItem('m3d_help', '1'); } catch (e) {} if (!seen) openCard('helpCard'); }
