@@ -30,7 +30,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:6px;pad
 #banner{position:absolute;left:8px;right:70px;top:8px;background:var(--acc);color:#fff;border-radius:12px;padding:8px 10px;display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:14px;font-weight:700;box-shadow:0 2px 8px #0003}
 #panel[hidden],#sketchPanel[hidden],#hud[hidden],#drawBox[hidden],#extBox[hidden],#banner[hidden],#toast[hidden],#busy[hidden],#modal[hidden]{display:none}
 #banner button{padding:5px 10px;font-size:13px;white-space:nowrap}
-#toast{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:#1d2540e6;color:#fff;padding:9px 16px;border-radius:20px;font-size:14px;max-width:90%;text-align:center;pointer-events:none}
+#toast{position:absolute;left:50%;bottom:70px;transform:translateX(-50%);background:#1d2540e6;color:#fff;padding:9px 16px;border-radius:20px;font-size:14px;max-width:90%;text-align:center;pointer-events:none}
 #busy{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#fff8;font-size:20px;font-weight:800}
 #panel,#sketchPanel{background:var(--card);border-top:1px solid var(--line);padding:6px 8px calc(8px + env(safe-area-inset-bottom));max-height:44vh;overflow:auto;-webkit-overflow-scrolling:touch}
 #chip{font-size:13px;color:var(--mut);padding:2px 4px 6px;min-height:22px}
@@ -242,6 +242,13 @@ header>*{min-width:0}
   #propCard{left:6px;right:6px;top:auto;bottom:6px;width:auto;max-height:55vh;background:rgba(255,255,255,.85)}
 }
 
+/* 選んだ図形の操作バー(鏡像コピー) */
+#objBar{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center;
+  background:rgba(255,255,255,.7);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);border:1px solid rgba(213,220,234,.9);border-radius:28px;padding:6px 10px;box-shadow:0 2px 10px #0003;max-width:calc(100% - 16px);z-index:4}
+#objBar[hidden]{display:none}
+#objBar .ob{font-size:13px;font-weight:800;color:var(--ink);white-space:nowrap}
+#objBar button{font-size:13px;font-weight:800;color:var(--c);background:color-mix(in srgb,var(--c) 10%,#fff);border:1px solid color-mix(in srgb,var(--c) 50%,#fff);border-radius:20px;padding:0 12px;min-height:40px}
+
 </style>
 </head>
 <body>
@@ -281,6 +288,12 @@ header>*{min-width:0}
       <button data-view="fit">全体</button>
     </div>
     <div id="banner" hidden><span id="bannerText"></span><button id="bannerCancel">やめる</button></div>
+    <div id="objBar" hidden>
+      <span class="ob">⇋ 鏡像コピー</span>
+      <button data-mir="XY" style="--c:#3b6fff">XY平面</button>
+      <button data-mir="YZ" style="--c:#ff4a4a">YZ平面</button>
+      <button data-mir="ZX" style="--c:#2fb34a">ZX平面</button>
+    </div>
     <div id="toast" hidden></div>
     <button id="planeGo" hidden></button>
     <div id="hud" hidden></div>
@@ -3958,6 +3971,19 @@ function runOp(a, b, op) {
   }, 30);
 }
 
+/* ---------- 鏡像コピー: X/Y/Z軸にそろった3つの平面(原点を通る)に対して、反転したコピーを作る ---------- */
+function mirrorCopy(pl) {
+  const o = selected; if (!o) return;
+  const ax = { XY: 2, YZ: 0, ZX: 1 }[pl], t = worldTris(o), out = new Float32Array(t.length);
+  for (let k = 0; k < t.length; k += 3) { out[k] = t[k]; out[k + 1] = t[k + 1]; out[k + 2] = t[k + 2]; out[k + ax] = -t[k + ax]; }
+  for (let k = 0; k < out.length; k += 9) for (let c = 0; c < 3; c++) { const v = out[k + 3 + c]; out[k + 3 + c] = out[k + 6 + c]; out[k + 6 + c] = v; }   // 面の向きが裏返るので、頂点の順番を入れ替える
+  const name = o.userData.name + '(鏡像' + pl + ')';
+  const m = addMeshFromWorld(out, colorHex(o), name);
+  select(m); commit('鏡像コピー(' + pl + '平面): ' + o.userData.name);
+  toast(pl + '平面に対して、鏡像コピーを作ったよ');
+}
+$('#objBar').addEventListener('click', e => { const b = e.target.closest('button'); if (b) mirrorCopy(b.dataset.mir); });
+
 /* ---------- タップで選択 ---------- */
 const ray = new THREE.Raycaster();
 let down = null;
@@ -4041,6 +4067,7 @@ function refreshPanel(fromDrag) {
   }
   $$('#swatches button').forEach(b => b.classList.toggle('on', has && b.dataset.c === colorHex(selected)));
   fillProps();
+  $('#objBar').hidden = !has;
 }
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function applyNumbers(pre) {
@@ -5447,7 +5474,7 @@ $('#btnPrev').onclick = () => {
 };
 applyPlaneVis(); commit('はじめ'); refreshPanel(); resize();
 { let seen = false; try { seen = localStorage.getItem('m3d_help'); localStorage.setItem('m3d_help', '1'); } catch (e) {} if (!seen) openCard('helpCard'); }
-window.__m3d = { build3MF, proj: (x, y, z) => { const v = new THREE.Vector3(x, y, z).project(camera), r = cv.getBoundingClientRect(); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; }, getArrows: () => arHandles.map(h => { const v = h.center.clone().project(camera), r = cv.getBoundingClientRect(); return { id: h.id, x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; }), startSketch, toExtrude, extrudeOk, getSk: () => sk, addShape, objects, buildSTEP, buildSTL, toXML, snapshot, runOp, select }; // デバッグ用
+window.__m3d = { mirrorCopy, build3MF, proj: (x, y, z) => { const v = new THREE.Vector3(x, y, z).project(camera), r = cv.getBoundingClientRect(); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; }, getArrows: () => arHandles.map(h => { const v = h.center.clone().project(camera), r = cv.getBoundingClientRect(); return { id: h.id, x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; }), startSketch, toExtrude, extrudeOk, getSk: () => sk, addShape, objects, buildSTEP, buildSTL, toXML, snapshot, runOp, select }; // デバッグ用
 })();
 
 </script>
