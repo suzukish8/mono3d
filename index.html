@@ -249,6 +249,13 @@ header>*{min-width:0}
 #objBar .ob{font-size:13px;font-weight:800;color:var(--ink);white-space:nowrap}
 #objBar button{font-size:13px;font-weight:800;color:var(--c);background:color-mix(in srgb,var(--c) 10%,#fff);border:1px solid color-mix(in srgb,var(--c) 50%,#fff);border-radius:20px;padding:0 12px;min-height:40px}
 
+/* 左下: 表示を3Dモデルにフィット */
+#fitBtn{position:absolute;left:8px;bottom:12px;z-index:4;min-height:44px;padding:0 14px;font-size:15px;font-weight:800;border-radius:24px;
+  background:rgba(255,255,255,.75);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);border:1px solid rgba(213,220,234,.9);box-shadow:0 2px 10px #0003;color:var(--pri)}
+#fitBtn span{font-size:13px;color:var(--ink)}
+#app.sketching #fitBtn{display:none}
+@media (max-width:640px){ #stage:has(#objBar:not([hidden])) #fitBtn{bottom:66px} }
+
 </style>
 </head>
 <body>
@@ -288,6 +295,7 @@ header>*{min-width:0}
       <button data-view="fit">全体</button>
     </div>
     <div id="banner" hidden><span id="bannerText"></span><button id="bannerCancel">やめる</button></div>
+    <button id="fitBtn" title="3Dモデル全体が見えるように、表示を合わせる" aria-label="全体表示">⤢<span> 全体表示</span></button>
     <div id="objBar" hidden>
       <span class="ob">⇋ 鏡像コピー</span>
       <button data-mir="XY" style="--c:#3b6fff">XY平面</button>
@@ -3643,7 +3651,7 @@ renderer.setClearColor(0xeef2f8, 0);
 const scene = new THREE.Scene();
 // 正投影カメラ: 画面に映る高さ(mm)は VIEW_H / zoom
 const VIEW_H = 200;
-const camera = new THREE.OrthographicCamera(-100, 100, 100, -100, -5000, 5000);
+const camera = new THREE.OrthographicCamera(-100, 100, 100, -100, -100000, 100000);   // 遠く離れた図形でも切れないように広く取る
 camera.up.set(0, 0, 1);
 camera.position.set(140, -190, 140);
 scene.add(camera);
@@ -4124,6 +4132,7 @@ $('#btnRedo').onclick = redo;
 $$('[data-op]').forEach(b => b.onclick = () => beginOp(b.dataset.op));
 $('#bannerCancel').onclick = cancelOp;
 $$('#views button').forEach(b => b.onclick = () => setView(b.dataset.view));
+$('#fitBtn').onclick = () => setView('fit');
 
 /* ---------- 視点 ---------- */
 // カメラをなめらかに動かす (向き・注視点・倍率・上方向を同時に補間)
@@ -4157,7 +4166,8 @@ function setView(v) {
   const Z = new THREE.Vector3(0, 0, 1);
   if (v === 'fit') {
     const bb = new THREE.Box3();
-    objects.forEach(o => bb.expandByObject(o));
+    const nearObjs = objects.filter(o => o.position.length() < 2000);          // 原点から遠く離れた図形(まちがい)に引きずられない
+    (nearObjs.length ? nearObjs : objects).forEach(o => bb.expandByObject(o));
     const dir = camera.position.clone().sub(orbit.target).normalize();
     if (bb.isEmpty()) flyTo(new THREE.Vector3(0, 0, 15).add(dir.multiplyScalar(500)), Z, new THREE.Vector3(0, 0, 15), 1, 450);
     else {
@@ -4429,6 +4439,11 @@ $('#fileIn').addEventListener('change', e => {
       Object.keys(nameCount).forEach(k => delete nameCount[k]);
       objects.forEach(o => { nameCount[o.userData.kind] = (nameCount[o.userData.kind] || 0) + 1; });
       if (r.name) $('#fname').value = r.name;
+      const far = objects.filter(o => o.position.length() > 2000);              // 原点から2m以上離れた図形
+      if (far.length && confirm('原点から2m以上も離れた立体があります: ' + far.map(o => o.userData.name).join('、') + '\n画面に映らなくなるので、原点の近くに移しますか？\n(「キャンセル」なら、そのままにします)')) {
+        far.forEach(o => { const sz = baseSize(o).multiply(o.scale); o.position.set(0, 0, sz.z / 2); });
+        toast('離れていた立体を、原点の近くに移したよ', 4500);
+      }
       commit('ファイルを開く: ' + file.name); setView('fit'); closeModal(); toast('開いたよ');
     } catch (err) { console.error(err); toast('このファイルは開けないよ'); }
   };
