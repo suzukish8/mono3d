@@ -88,9 +88,15 @@ header{display:flex;align-items:center;justify-content:space-between;gap:6px;pad
 .extdist input[type=range]{width:100%}
 #hud{position:absolute;left:8px;top:8px;background:#1d2540d9;color:#fff;padding:6px 12px;border-radius:10px;font-size:14px;font-weight:700;pointer-events:none}
 
-#history{position:fixed;left:6px;top:calc(56px + env(safe-area-inset-top));width:210px;max-height:46vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 16px #0003;padding:8px;z-index:5;-webkit-overflow-scrolling:touch}
+#history{position:fixed;left:6px;top:calc(var(--hh,56px) + 6px);width:210px;max-height:46vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 16px #0003;padding:8px;z-index:5;-webkit-overflow-scrolling:touch}
 #history.closed{display:none}
-.ht{font-weight:800;font-size:14px;padding:0 2px 6px}
+.ht{font-weight:800;font-size:14px;padding:0 2px 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex:none}
+/* 見出しと×は固定して、手順の一覧だけをスクロールする */
+#history{display:flex;flex-direction:column}
+#histList{overflow:auto;min-height:0}
+#history .hint{flex:none}
+#histClose{flex:none;width:32px;height:32px;padding:0;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font-size:16px;line-height:1;cursor:pointer}
+#histClose:hover{background:#ff6b6b33;color:#d33}
 #histList{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}
 #histList li{display:flex;gap:6px;align-items:baseline;font-size:13px;line-height:1.35;padding:6px 6px;border-radius:8px;cursor:pointer;word-break:break-all}
 #histList li .n{flex:none;min-width:20px;text-align:right;color:var(--mut);font-size:11px}
@@ -207,7 +213,7 @@ header>*{min-width:0}
 #history{background:rgba(255,255,255,.55);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);border-color:rgba(213,220,234,.8);box-shadow:0 2px 10px #0002}
 #histList li.cur{background:rgba(47,111,237,.85)}
 @media (min-width:900px) and (orientation:landscape){
-  #history{position:fixed;left:8px;top:64px;width:230px;max-height:calc(100vh - 80px);border-radius:12px;grid-row:auto;grid-column:auto}
+  #history{position:fixed;left:8px;top:max(64px,calc(var(--hh,0px) + 6px));width:230px;max-height:calc(100vh - max(80px,var(--hh,0px) + 22px));border-radius:12px;grid-row:auto;grid-column:auto}
 }
 
 #exKind{grid-template-columns:1fr 1.4fr;margin-bottom:8px}
@@ -280,7 +286,7 @@ header>*{min-width:0}
   </header>
 
   <aside id="history">
-    <div class="ht">📜 つくった順番</div>
+    <div class="ht">📜 つくった順番<button id="histClose" title="閉じる" aria-label="履歴を閉じる">✕</button></div>
     <ol id="histList"></ol>
     <p class="hint">タップすると、その時点にもどれます。</p>
   </aside>
@@ -3853,6 +3859,9 @@ $('#histList').addEventListener('click', e => {
   const li = e.target.closest('li'); if (li) editStep(+li.dataset.i);
 });
 $('#btnHist').onclick = () => $('#history').classList.toggle('closed');
+$('#histClose').onclick = () => $('#history').classList.add('closed');
+// ヘッダーの高さは画面幅で変わるので測っておく (履歴ウィンドウをボタンに重ねないため)
+new ResizeObserver(() => document.documentElement.style.setProperty('--hh', $('header').offsetHeight + 'px')).observe($('header'));
 if (!window.matchMedia('(min-width:900px) and (orientation:landscape)').matches) $('#history').classList.add('closed');
 function undo() { jumpTo(hi - 1); }
 function redo() { jumpTo(hi + 1); }
